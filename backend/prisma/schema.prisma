@@ -1,0 +1,317 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Basic Info
+  phone        String   @unique
+  email        String   @unique
+  username     String   @unique // Unique username for @username discovery
+  // Email/password authentication support
+  passwordHash String?
+  refreshToken String?
+  name         String
+  age          Int      @default(18)
+  bio          String   @default("")
+  avatar       String   @default("")
+  category     String   @default("Silver") // Gold, Silver, Diamond
+  isVerified   Boolean  @default(false)
+  joinDate     DateTime @default(now())
+  lastSeen     DateTime @default(now())
+  onlineStatus String   @default("offline") // online, offline, away
+
+  // Location
+  location Json? // {city, country, coordinates: {lat, lng}}
+
+  // Collections (MySQL doesn't support primitive lists; using JSON columns)
+  interests Json?
+  languages Json?
+  gallery   Gallery[]
+
+  // Relations
+  stats       UserStats?
+  preferences UserPreferences?
+
+  // Matching
+  sentLikes     Like[]  @relation("LikeSender")
+  receivedLikes Like[]  @relation("LikeReceiver")
+  matches       Match[] @relation("MatchUser1")
+  matchedWith   Match[] @relation("MatchUser2")
+
+  // Chat
+  sentMessages     Message[]         @relation("MessageSender")
+  receivedMessages Message[]         @relation("MessageReceiver")
+  chatParticipants ChatParticipant[]
+
+  // Live Streaming
+  streams     LiveStream[]
+  streamViews StreamView[]
+  streamGifts StreamGift[]
+
+  // Calls
+  initiatedCalls Call[] @relation("CallInitiator")
+  receivedCalls  Call[] @relation("CallReceiver")
+
+  // Notifications
+  sentNotifications     Notification[] @relation("NotificationSender")
+  receivedNotifications Notification[] @relation("NotificationReceiver")
+
+  // Reports
+  reportsMade     Report[] @relation("ReportReporter")
+  reportsReceived Report[] @relation("ReportReported")
+
+  @@map("users")
+}
+
+model UserStats {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  followers Int @default(0)
+  following Int @default(0)
+  likes     Int @default(0)
+  gifts     Int @default(0)
+  coins     Int @default(1000)
+
+  @@map("user_stats")
+}
+
+model UserPreferences {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  notifications    Boolean @default(true)
+  locationServices Boolean @default(true)
+  privateMode      Boolean @default(false)
+  showOnlineStatus Boolean @default(true)
+  autoAcceptCalls  Boolean @default(false)
+  showInSearch     Boolean @default(true)
+  ageRangeMin      Int     @default(18)
+  ageRangeMax      Int     @default(100)
+  maxDistance      Int     @default(50) // km
+
+  @@map("user_preferences")
+}
+
+model Gallery {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  url    String
+  type   String // image, video
+  isMain Boolean @default(false)
+  order  Int     @default(0)
+
+  @@map("gallery")
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  senderId   String
+  sender     User   @relation("LikeSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId String
+  receiver   User   @relation("LikeReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  type String @default("like") // like, superlike, pass
+
+  @@unique([senderId, receiverId])
+  @@map("likes")
+}
+
+model Match {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  user1Id String
+  user1   User   @relation("MatchUser1", fields: [user1Id], references: [id], onDelete: Cascade)
+  user2Id String
+  user2   User   @relation("MatchUser2", fields: [user2Id], references: [id], onDelete: Cascade)
+
+  chat Chat?
+
+  @@unique([user1Id, user2Id])
+  @@map("matches")
+}
+
+model Chat {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  matchId String? @unique
+  match   Match?  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  type   String  @default("match") // match, group
+  name   String?
+  avatar String?
+
+  participants ChatParticipant[]
+  messages     Message[]
+
+  @@map("chats")
+}
+
+model ChatParticipant {
+  id     String @id @default(cuid())
+  chatId String
+  chat   Chat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  joinedAt DateTime  @default(now())
+  leftAt   DateTime?
+  role     String    @default("member") // admin, member
+
+  @@unique([chatId, userId])
+  @@map("chat_participants")
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chatId     String
+  chat       Chat    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  senderId   String
+  sender     User    @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId String?
+  receiver   User?   @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: SetNull)
+
+  content  String
+  type     String @default("text") // text, image, video, audio, gift, location
+  metadata Json? // file info, location data, etc.
+
+  isRead    Boolean @default(false)
+  isEdited  Boolean @default(false)
+  isDeleted Boolean @default(false)
+
+  @@map("messages")
+}
+
+model LiveStream {
+  id        String    @id @default(cuid())
+  createdAt DateTime  @default(now())
+  endedAt   DateTime?
+
+  streamerId String
+  streamer   User   @relation(fields: [streamerId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String?
+  thumbnail   String?
+  status      String  @default("live") // live, ended, scheduled
+  viewerCount Int     @default(0)
+  likesCount  Int     @default(0)
+
+  category String? // music, chat, gaming, etc.
+  tags     Json? // stored as JSON array of strings
+
+  views StreamView[]
+  gifts StreamGift[]
+
+  @@map("live_streams")
+}
+
+model StreamView {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  streamId String
+  stream   LiveStream @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  viewerId String
+  viewer   User       @relation(fields: [viewerId], references: [id], onDelete: Cascade)
+
+  joinedAt DateTime  @default(now())
+  leftAt   DateTime?
+  duration Int       @default(0) // seconds
+
+  @@unique([streamId, viewerId])
+  @@map("stream_views")
+}
+
+model StreamGift {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  streamId String
+  stream   LiveStream @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  senderId String
+  sender   User       @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  giftType  String
+  quantity  Int    @default(1)
+  coinValue Int
+
+  @@map("stream_gifts")
+}
+
+model Call {
+  id        String    @id @default(cuid())
+  createdAt DateTime  @default(now())
+  endedAt   DateTime?
+
+  initiatorId String
+  initiator   User   @relation("CallInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
+  receiverId  String
+  receiver    User   @relation("CallReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  type     String // voice, video
+  status   String // pending, accepted, rejected, ended, missed
+  duration Int    @default(0) // seconds
+
+  @@map("calls")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  receiverId String
+  receiver   User    @relation("NotificationReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  senderId   String?
+  sender     User?   @relation("NotificationSender", fields: [senderId], references: [id], onDelete: SetNull)
+
+  type  String // message, like, match, call, gift, live, system
+  title String
+  body  String
+  data  Json?
+
+  isRead Boolean @default(false)
+
+  @@map("notifications")
+}
+
+model Report {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  reporterId String
+  reporter   User   @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedId String
+  reported   User   @relation("ReportReported", fields: [reportedId], references: [id], onDelete: Cascade)
+
+  reason  String // inappropriate, spam, fake, harassment, etc.
+  details String?
+  status  String  @default("pending") // pending, reviewed, resolved
+
+  @@map("reports")
+}

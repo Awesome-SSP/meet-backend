@@ -1,0 +1,5 @@
+{
+    "scripts": {
+        "fix-usernames": "ts-node src/scripts/fix-usernames.ts"
+    }
+}
