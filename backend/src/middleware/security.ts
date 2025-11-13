@@ -66,7 +66,12 @@ export const basicRateLimit = rateLimit({
   legacyHeaders: false,
   skip: (req) => {
     // Skip rate limiting for health checks
-    return req.path === '/health' || req.path === '/api/health';
+    if (req.path === '/health' || req.path === '/api/health') return true;
+    // Defer to per-user rate limiters on authenticated user routes and aliases
+    if (req.path.startsWith('/api/users')) return true;
+    if (req.path === '/nearby' || req.path === '/api/nearby') return true;
+    if (req.path === '/verify-otp' || req.path === '/api/verify-otp') return true;
+    return false;
   },
 });
 
@@ -134,7 +139,9 @@ export const videoCallRateLimit = rateLimit({
 // Discovery endpoint rate limiting (per user/IP)
 export const discoveryRateLimit = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 30, // 30 discovery requests per minute
+  // Increased to 60/min to reduce accidental 429s from legitimate clients.
+  // If you scale to multiple instances, replace with a Redis-backed limiter.
+  max: 60, // 60 discovery requests per minute
   message: {
     success: false,
     message: 'Too many discovery requests, please slow down.',
@@ -143,7 +150,26 @@ export const discoveryRateLimit = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req: Request) => {
     // Prefer per-user limiting when authenticated; fallback to IP
-    return ((req as any).userId || req.ip || 'unknown').toString();
+    // Add debug logging here to help diagnose whether limits are applied per-user or per-IP.
+    const key = ((req as any).userId || req.ip || 'unknown').toString();
+    try {
+      // Use logger if available, otherwise fall back to console.debug
+      // This helps quickly see whether requests are being keyed by IP (shared NAT) or by userId.
+      // Keep logs at debug level to avoid noise in production.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { logger } = require('../services');
+      if (logger && typeof logger.debug === 'function') {
+        logger.debug(`discoveryRateLimit keyGenerator -> key=${key}, userId=${(req as any).userId || 'none'}, ip=${req.ip}`);
+      } else {
+        console.debug(`discoveryRateLimit keyGenerator -> key=${key}, userId=${(req as any).userId || 'none'}, ip=${req.ip}`);
+      }
+    } catch (err) {
+      // Ignore logging failures
+      // eslint-disable-next-line no-console
+      console.debug('discoveryRateLimit keyGenerator logging failed', err);
+    }
+
+    return key;
   },
   handler: (req: Request, res: Response /*, next: NextFunction */) => {
     // Provide Retry-After to help client backoff
@@ -151,6 +177,52 @@ export const discoveryRateLimit = rateLimit({
     return res.status(429).json({
       success: false,
       message: 'Too many discovery requests, please try again shortly.',
+    });
+  },
+});
+
+// Nearby endpoint rate limiting: keyed by userId when available to avoid
+// penalizing multiple users behind the same NAT. Slightly more generous
+// than the global limiter for interactive discovery flows.
+export const nearbyRateLimit = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 120, // allow up to 120 nearby requests per minute per userId/ip
+  message: {
+    success: false,
+    message: 'Too many requests to nearby, please slow down.',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req: Request) => {
+    return ((req as any).userId || req.ip || 'unknown').toString();
+  },
+  handler: (req: Request, res: Response) => {
+    res.setHeader('Retry-After', Math.ceil(60).toString());
+    return res.status(429).json({
+      success: false,
+      message: 'Too many requests to nearby, please try again shortly.',
+    });
+  },
+});
+
+// General per-user rate limit for authenticated user routes
+export const userGeneralRateLimit = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 240, // allow up to 240 requests per minute per user (4 rps)
+  message: {
+    success: false,
+    message: 'Too many requests, please slow down.',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req: Request) => {
+    return ((req as any).userId || req.ip || 'unknown').toString();
+  },
+  handler: (req: Request, res: Response) => {
+    res.setHeader('Retry-After', Math.ceil(60).toString());
+    return res.status(429).json({
+      success: false,
+      message: 'Too many requests, please try again shortly.',
     });
   },
 });

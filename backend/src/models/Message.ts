@@ -46,7 +46,7 @@ export interface IConversation extends Document {
     content: string;
     sender: Types.ObjectId;
     timestamp: Date;
-    type: string;
+    messageType: string;
   };
   unreadCount: Map<string, number>;
   isActive: boolean;
@@ -156,7 +156,7 @@ const ConversationSchema = new Schema<IConversation>({
       ref: 'User',
     },
     timestamp: Date,
-    type: String,
+    messageType: String,
   },
   unreadCount: {
     type: Map,
@@ -182,6 +182,16 @@ MessageSchema.index({ receiver: 1 });
 
 ConversationSchema.index({ participants: 1 });
 ConversationSchema.index({ 'lastMessage.timestamp': -1 });
+
+// Ensure JSON output includes legacy `lastMessage.type` for backward compatibility
+ConversationSchema.set('toJSON', {
+  transform: function(doc: any, ret: any) {
+    if (ret.lastMessage && ret.lastMessage.messageType) {
+      ret.lastMessage.type = ret.lastMessage.messageType;
+    }
+    return ret;
+  }
+});
 
 export const Message = mongoose.model<IMessage>('Message', MessageSchema);
 export const Conversation = mongoose.model<IConversation>('Conversation', ConversationSchema);

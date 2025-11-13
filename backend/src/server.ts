@@ -17,6 +17,8 @@ import {
   basicRateLimit,
   authRateLimit,
   otpRateLimit,
+  userGeneralRateLimit,
+  nearbyRateLimit,
   requestLogger,
   errorHandler,
   notFoundHandler,
@@ -34,10 +36,13 @@ import healthRoutes from './routes/health';
 import otpRoutes from './routes/otp';
 import notificationRoutes from './routes/notifications';
 import messagesRoutes from './routes/messages';
+import conversationsRoutes from './routes/conversations';
 import debugRoutes from './routes/debug';
 import rtcRoutes from './routes/rtc';
 import adminRoutes from './routes/admin';
 import path from 'path';
+import { verifyOTP as verifyOtpMiddleware } from './controllers/otpController';
+import { User } from './models';
 
 // Create Express app
 const app = express();
@@ -80,14 +85,110 @@ app.use('/', healthRoutes);
 app.use('/api/auth', authRateLimit, authRoutes);
 app.use('/api/otp', otpRateLimit, otpRoutes);
 // Protect all user routes with JWT auth to ensure req.userId is available
-app.use('/api/users', authenticateToken, userRoutes);
+app.use('/api/users', authenticateToken, userGeneralRateLimit, userRoutes);
 // Protect video routes with auth (they rely on req.userId)
 app.use('/api/video', authenticateToken, videoRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/messages', messagesRoutes);  // Fixed: Use /api/messages prefix
+app.use('/api/conversations', conversationsRoutes); // Backwards-compatible conversations endpoint
 app.use('/api/debug', debugRoutes);  // Debug routes
 app.use('/api/rtc', rtcRoutes); // Unified real-time communication endpoint
 app.use('/api/admin', adminRoutes); // Admin panel API routes
+
+// Backward-compatible alias routes for nearby
+// Some clients call /nearby or /api/nearby instead of /api/users/nearby
+app.get('/nearby', authenticateToken, nearbyRateLimit, async (req, res, next) => {
+  try {
+    const userId = (req as any).userId;
+    // Sanitize and clamp query params
+    const maxDistanceRaw = Number((req.query.maxDistance as string) ?? '');
+    const maxDistance = Number.isFinite(maxDistanceRaw)
+      ? Math.min(Math.max(maxDistanceRaw, 1), 500)
+      : 50; // km
+    const limitRaw = Number((req.query.limit as string) ?? '');
+    const limit = Number.isFinite(limitRaw)
+      ? Math.min(Math.max(limitRaw, 1), 50)
+      : 10;
+
+    const currentUser = await User.findById(userId);
+    const coords = (currentUser as any)?.profile?.location?.coordinates as any;
+    if (
+      !currentUser ||
+      !Array.isArray(coords) ||
+      coords.length !== 2 ||
+      !Number.isFinite(coords[0]) ||
+      !Number.isFinite(coords[1])
+    ) {
+      return res.status(400).json({ success: false, message: 'User location not set' });
+    }
+
+    const nearbyUsers = await User.find({
+      _id: { $ne: userId },
+      'profile.location': {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [coords[0], coords[1]] },
+          $maxDistance: maxDistance * 1000,
+        },
+      },
+      'settings.visibility': true,
+    })
+      .select('username profile.firstName profile.lastName profile.photos profile.bio profile.location')
+      .limit(limit);
+
+    res.status(200).json({ success: true, data: { users: nearbyUsers } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/nearby', authenticateToken, nearbyRateLimit, async (req, res, next) => {
+  try {
+    const userId = (req as any).userId;
+    // Sanitize and clamp query params
+    const maxDistanceRaw = Number((req.query.maxDistance as string) ?? '');
+    const maxDistance = Number.isFinite(maxDistanceRaw)
+      ? Math.min(Math.max(maxDistanceRaw, 1), 500)
+      : 50; // km
+    const limitRaw = Number((req.query.limit as string) ?? '');
+    const limit = Number.isFinite(limitRaw)
+      ? Math.min(Math.max(limitRaw, 1), 50)
+      : 10;
+
+    const currentUser = await User.findById(userId);
+    const coords = (currentUser as any)?.profile?.location?.coordinates as any;
+    if (
+      !currentUser ||
+      !Array.isArray(coords) ||
+      coords.length !== 2 ||
+      !Number.isFinite(coords[0]) ||
+      !Number.isFinite(coords[1])
+    ) {
+      return res.status(400).json({ success: false, message: 'User location not set' });
+    }
+
+    const nearbyUsers = await User.find({
+      _id: { $ne: userId },
+      'profile.location': {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [coords[0], coords[1]] },
+          $maxDistance: maxDistance * 1000,
+        },
+      },
+      'settings.visibility': true,
+    })
+      .select('username profile.firstName profile.lastName profile.photos profile.bio profile.location')
+      .limit(limit);
+
+    res.status(200).json({ success: true, data: { users: nearbyUsers } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Backward-compatible alias routes for OTP verify
+// Some clients post to /verify-otp or /api/verify-otp instead of /api/otp/verify-otp
+app.post('/verify-otp', otpRateLimit, verifyOtpMiddleware);
+app.post('/api/verify-otp', otpRateLimit, verifyOtpMiddleware);
 
 // Serve web admin panel static files
 app.use('/admin', express.static(path.join(__dirname, '../../web-admin')));
@@ -204,7 +305,8 @@ const startServer = async () => {
     server.listen(config.port, () => {
       logger.info(`🚀 Server is running on port ${config.port}`);
       logger.info(`📱 Environment: ${config.env}`);
-      logger.info(`🌐 CORS origins: ${config.cors.origin.join(', ')}`);
+  const corsOrigins = Array.isArray(config.cors.origin) ? config.cors.origin.join(', ') : String(config.cors.origin);
+  logger.info(`🌐 CORS origins: ${corsOrigins}`);
       
       if (config.env === 'development') {
         logger.info(`📖 API Documentation: http://localhost:${config.port}/api`);

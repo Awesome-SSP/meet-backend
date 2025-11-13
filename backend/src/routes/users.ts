@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { body, validationResult, query } from 'express-validator';
 import { StatusCodes } from 'http-status-codes';
 import { User, Match, Like } from '../models';
-import { discoveryRateLimit } from '../middleware/security';
+import { discoveryRateLimit, nearbyRateLimit } from '../middleware/security';
 import { fileUploadService, logger } from '../services';
 
 const router = Router();
@@ -291,15 +291,29 @@ router.post('/:targetUserId/like', async (req: Request, res: Response, next: Nex
  * @desc    Get nearby users based on current user's location
  * @access  Private
  */
-router.get('/nearby', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/nearby', nearbyRateLimit, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = (req as any).userId;
-    const maxDistance = parseInt(req.query.maxDistance as string) || 50; // km
-    const limit = Math.min(parseInt(req.query.limit as string) || 10, 50);
+    // Sanitize and clamp query params
+    const maxDistanceRaw = Number((req.query.maxDistance as string) ?? '');
+    const maxDistance = Number.isFinite(maxDistanceRaw)
+      ? Math.min(Math.max(maxDistanceRaw, 1), 500)
+      : 50; // km
+    const limitRaw = Number((req.query.limit as string) ?? '');
+    const limit = Number.isFinite(limitRaw)
+      ? Math.min(Math.max(limitRaw, 1), 50)
+      : 10;
 
     // Get current user to find their location
     const currentUser = await User.findById(userId);
-    if (!currentUser || !currentUser.profile.location) {
+    const coords = (currentUser as any)?.profile?.location?.coordinates as any;
+    if (
+      !currentUser ||
+      !Array.isArray(coords) ||
+      coords.length !== 2 ||
+      !Number.isFinite(coords[0]) ||
+      !Number.isFinite(coords[1])
+    ) {
       return res.status(400).json({
         success: false,
         message: 'User location not set',
@@ -313,7 +327,7 @@ router.get('/nearby', async (req: Request, res: Response, next: NextFunction) =>
         $near: {
           $geometry: {
             type: 'Point',
-            coordinates: currentUser.profile.location.coordinates,
+            coordinates: [coords[0], coords[1]],
           },
           $maxDistance: maxDistance * 1000, // Convert km to meters
         },
