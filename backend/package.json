@@ -11,6 +11,8 @@
     "tunnel": "ngrok http 3000",
     "dev:tunnel": "concurrently \"npm run dev\" \"npm run tunnel\"",
     "seed": "ts-node src/scripts/seed.ts",
+    "preseed:prod": "npm run build",
+    "seed:prod": "node dist/scripts/seed.js",
     "test:otp-multi": "ts-node src/scripts/testMultiUserOtp.ts",
     "test": "jest",
     "lint": "eslint src --ext .ts",

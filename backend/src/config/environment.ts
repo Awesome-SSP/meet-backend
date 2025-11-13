@@ -40,7 +40,8 @@ interface Config {
     subdomain?: string;
   };
   cors: {
-    origin: string[];
+    origin: string[] | boolean;
+    credentials?: boolean;
   };
   rateLimit: {
     windowMs: number;
@@ -111,22 +112,31 @@ export const config: Config = {
   },
   
   cors: {
-    origin: process.env.CORS_ORIGIN?.split(',') || [
-      'http://localhost:3000', 
-      'exp://localhost:19000',
-      'exp://192.168.1.10:19000', // Common local network
-      'exp://192.168.1.9:19000', // Client IP from logs
-      'exp://10.0.2.2:19000', // Android emulator
-      'http://localhost:8081', // Metro bundler
-      'http://192.168.1.10:8081',
-      'http://192.168.1.9:8081', // Client IP from logs
-      'http://10.0.2.10:8081',
-      'http://localhost:8080', // Metro bundler
-      'http://192.168.1.10:8080',
-      'http://192.168.1.4:8080', // Client IP from logs
-      'http://192.168.1.10:3000', // Your API endpoint
-      'http://192.168.1.9:3000', // Client IP from logs
-    ],
+    // Allow all origins when CORS_ALLOW_ALL=true (useful for global access).
+    // Note: when allowing credentials, '*' cannot be used; using `true` will
+    // reflect the request origin (works with `cors` middleware in Express).
+    origin:
+      process.env.CORS_ALLOW_ALL === 'true'
+        ? true
+        : process.env.CORS_ORIGIN?.split(',') || [
+            'http://localhost:3000',
+            'exp://localhost:19000',
+            'exp://192.168.1.10:19000', // Common local network
+            'exp://192.168.1.9:19000', // Client IP from logs
+            'exp://10.0.2.2:19000', // Android emulator
+            'http://localhost:8081', // Metro bundler
+            'http://192.168.1.10:8081',
+            'http://192.168.1.9:8081', // Client IP from logs
+            'http://10.0.2.10:8081',
+            'http://localhost:8080', // Metro bundler
+            'http://192.168.1.10:8080',
+            'http://192.168.1.4:8080', // Client IP from logs
+            'http://192.168.1.10:3000', // Your API endpoint
+            'http://192.168.1.9:3000', // Client IP from logs
+          ],
+    // If you need to allow credentials (cookies/auth headers) across origins,
+    // set CORS_ALLOW_CREDENTIALS=true in the environment. Default is false.
+    credentials: process.env.CORS_ALLOW_CREDENTIALS === 'true' || false,
   },
   
   rateLimit: {
